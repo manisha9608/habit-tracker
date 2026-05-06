@@ -77,7 +77,11 @@ export function scheduleLabel(schedule) {
 
 function migrateHabits(arr) {
   if (!Array.isArray(arr)) return DEFAULT_HABITS;
-  return arr.map(h => h.schedule ? h : { ...h, schedule: { type: 'daily', days: [] } });
+  return arr.map(h => ({
+    ...h,
+    schedule: h.schedule || { type: 'daily', days: [] },
+    // existing habits without createdAt get no date — insights will use full 30-day window
+  }));
 }
 
 function load(key, fallback) {
@@ -150,6 +154,7 @@ export function useHabits() {
       id, name, emoji, color,
       schedule: schedule || { type: 'daily', days: [] },
       items: [],
+      createdAt: localDateStr(new Date()),
     }]);
     return id;
   };

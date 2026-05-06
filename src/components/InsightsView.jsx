@@ -19,6 +19,12 @@ function getLast30Days() {
   return { dates, todayStr };
 }
 
+// Returns dates capped to max(habit.createdAt, 30-days-ago)
+function getEffectiveDates(dates, habit) {
+  if (!habit.createdAt) return dates;
+  return dates.filter(d => d >= habit.createdAt);
+}
+
 function getAllDates(logs) {
   const today = new Date();
   const todayStr = toLocalDateStr(today);
@@ -264,10 +270,11 @@ function OverallView({ habits, logs }) {
   });
   const dowPct = dow.map(d => d.count > 0 ? Math.round((d.perfect / d.count) * 100) : null);
 
-  // Overall avg % — item-level completion across all habits on their scheduled days (30-day)
+  // Overall avg % — item-level, per habit uses max(createdAt, 30 days ago) window
   let avgTotal = 0, avgCount = 0;
-  activeDates.forEach(d => {
-    habits.filter(h => isApplicable(h, d)).forEach(h => {
+  habits.forEach(h => {
+    const effectiveDates = getEffectiveDates(activeDates, h).filter(d => isApplicable(h, d));
+    effectiveDates.forEach(d => {
       avgTotal += getHabitPct(logs, h, d);
       avgCount++;
     });
@@ -328,7 +335,7 @@ function OverallView({ habits, logs }) {
 
       {habits.length > 0 && (() => {
         const habitStats = habits.map(h => {
-          const scheduled30 = activeDates.filter(d => isApplicable(h, d));
+          const scheduled30 = getEffectiveDates(activeDates, h).filter(d => isApplicable(h, d));
           const scheduledAll = allDates.filter(d => isApplicable(h, d));
 
           const pct = scheduled30.length > 0
@@ -399,8 +406,8 @@ function HabitView({ habit, logs }) {
   // All-time applicable days for streaks
   const allApplicable = allDatesRaw.filter(d => d <= todayStr && isApplicable(habit, d));
 
-  // 30-day applicable days for charts/avgs
-  const activeDates = activeDates30;
+  // Effective window for charts/avgs: max(createdAt, 30 days ago)
+  const activeDates = getEffectiveDates(activeDates30, habit);
   const sparkDates = activeDates.slice(-30);
   const spark = sparkDates.map(d => getHabitPct(logs, habit, d));
 
