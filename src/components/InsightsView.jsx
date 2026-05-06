@@ -7,14 +7,28 @@ function toLocalDateStr(d) {
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 }
 
-function getLast90Days() {
+function getLast30Days() {
   const today = new Date();
   const todayStr = toLocalDateStr(today);
   const dates = [];
-  for (let i = 89; i >= 0; i--) {
+  for (let i = 29; i >= 0; i--) {
     const d = new Date(today);
     d.setDate(d.getDate() - i);
     dates.push(toLocalDateStr(d));
+  }
+  return { dates, todayStr };
+}
+
+function getAllDates(logs) {
+  const today = new Date();
+  const todayStr = toLocalDateStr(today);
+  const loggedDates = Object.keys(logs).filter(d => d <= todayStr).sort();
+  if (loggedDates.length === 0) return { dates: [todayStr], todayStr };
+  const cur = new Date(loggedDates[0] + 'T12:00:00');
+  const dates = [];
+  while (toLocalDateStr(cur) <= todayStr) {
+    dates.push(toLocalDateStr(cur));
+    cur.setDate(cur.getDate() + 1);
   }
   return { dates, todayStr };
 }
@@ -169,8 +183,11 @@ function DowChart({ data, color }) {
 }
 
 function OverallView({ habits, logs }) {
-  const { dates, todayStr } = getLast90Days();
+  const { dates, todayStr } = getLast30Days();
   const activeDates = dates.filter(d => d <= todayStr);
+
+  const { dates: allDatesRaw } = getAllDates(logs);
+  const allDates = allDatesRaw.filter(d => d <= todayStr);
 
   // For each date, only count habits applicable that day
   const dayStats = (d) => {
@@ -180,21 +197,53 @@ function OverallView({ habits, logs }) {
     return { done, total: applicable.length, pct: Math.round((done / applicable.length) * 100) };
   };
 
-  // Overall streak — perfect days; skip days with no applicable habits
+  // Any progress on a day = at least one item checked in any applicable habit
+  const anyProgressOnDay = (d) =>
+    habits.filter(h => isApplicable(h, d)).some(h => {
+      const dayLog = logs[d]?.[h.id];
+      if (!dayLog) return false;
+      if (dayLog.completed) return true;
+      return Object.values(dayLog.items || {}).some(Boolean);
+    });
+
+  // Overall streak — perfect days; skip days with no applicable habits (all-time)
+  // Today is skipped if incomplete — day isn't over yet
   let overallStreak = 0;
-  for (let i = activeDates.length - 1; i >= 0; i--) {
-    const s = dayStats(activeDates[i]);
+  for (let i = allDates.length - 1; i >= 0; i--) {
+    const d = allDates[i];
+    const s = dayStats(d);
     if (!s) continue;
+    if (d === todayStr && !(s.done === s.total && s.total > 0)) continue;
     if (s.done === s.total && s.total > 0) overallStreak++;
     else break;
   }
 
   let bestStreak = 0, curStreak = 0;
-  activeDates.forEach(d => {
+  allDates.forEach(d => {
     const s = dayStats(d);
     if (!s) return;
     if (s.done === s.total && s.total > 0) { curStreak++; if (curStreak > bestStreak) bestStreak = curStreak; }
     else curStreak = 0;
+  });
+
+  // Progress streak — any applicable habit had any progress (all-time)
+  // Today is skipped if no progress yet — day isn't over yet
+  let progressStreak = 0;
+  for (let i = allDates.length - 1; i >= 0; i--) {
+    const d = allDates[i];
+    const s = dayStats(d);
+    if (!s) continue;
+    if (d === todayStr && !anyProgressOnDay(d)) continue;
+    if (anyProgressOnDay(d)) progressStreak++;
+    else break;
+  }
+
+  let bestProgressStreak = 0, curProgress = 0;
+  allDates.forEach(d => {
+    const s = dayStats(d);
+    if (!s) return;
+    if (anyProgressOnDay(d)) { curProgress++; if (curProgress > bestProgressStreak) bestProgressStreak = curProgress; }
+    else curProgress = 0;
   });
 
   // 30-day spark
@@ -215,23 +264,54 @@ function OverallView({ habits, logs }) {
   });
   const dowPct = dow.map(d => d.count > 0 ? Math.round((d.perfect / d.count) * 100) : null);
 
+  // Overall avg % — item-level completion across all habits on their scheduled days (30-day)
+  let avgTotal = 0, avgCount = 0;
+  activeDates.forEach(d => {
+    habits.filter(h => isApplicable(h, d)).forEach(h => {
+      avgTotal += getHabitPct(logs, h, d);
+      avgCount++;
+    });
+  });
+  const overallAvgPct = avgCount > 0 ? Math.round(avgTotal / avgCount) : 0;
+
+  const overallAdjective =
+    overallAvgPct >= 80 ? 'crushing it' :
+    overallAvgPct >= 60 ? 'making solid progress' :
+    overallAvgPct >= 40 ? 'partially keeping up' :
+    overallAvgPct >= 10 ? 'occasionally showing up' :
+    'just getting started';
+
   return (
     <>
       <div className="insight-hero">
-        <div className="insight-hero-num">{overallStreak}</div>
-        <div className="insight-hero-label">day{overallStreak !== 1 ? 's' : ''} perfect streak</div>
-        <div className="insight-hero-sub">All habits completed every day</div>
+        <div className="insight-hero-num">{overallAvgPct}%</div>
+        <div className="insight-hero-label">avg completion on scheduled days</div>
+        <div className="insight-hero-sub">You're {overallAdjective} across all your habits</div>
       </div>
 
+      <div className="streak-section-label">Active streak — any progress</div>
+      <div className="streak-pills">
+        <div className="streak-pill">
+          <div className="streak-pill-num" style={{ color: '#22c55e' }}>{progressStreak}</div>
+          <div className="streak-pill-label">current</div>
+        </div>
+        <div className="streak-divider" />
+        <div className="streak-pill">
+          <div className="streak-pill-num" style={{ color: '#22c55e' }}>{bestProgressStreak}</div>
+          <div className="streak-pill-label">best</div>
+        </div>
+      </div>
+
+      <div className="streak-section-label">Perfect streak — all habits done</div>
       <div className="streak-pills">
         <div className="streak-pill">
           <div className="streak-pill-num" style={{ color: '#6366f1' }}>{overallStreak}</div>
-          <div className="streak-pill-label">current streak</div>
+          <div className="streak-pill-label">current</div>
         </div>
         <div className="streak-divider" />
         <div className="streak-pill">
           <div className="streak-pill-num" style={{ color: '#6366f1' }}>{bestStreak}</div>
-          <div className="streak-pill-label">best streak</div>
+          <div className="streak-pill-label">best</div>
         </div>
       </div>
 
@@ -246,24 +326,38 @@ function OverallView({ habits, logs }) {
         </div>
       </div>
 
-      <div className="insight-section">
-        <div className="insight-section-title">Perfect days by weekday</div>
-        <DowChart data={dowPct} color="#6366f1" />
-      </div>
-
       {habits.length > 0 && (() => {
         const habitStats = habits.map(h => {
-          const scheduled = sparkDates.filter(d => isApplicable(h, d));
-          const pct = scheduled.length > 0
-            ? Math.round(scheduled.filter(d => logs[d]?.[h.id]?.completed).length / scheduled.length * 100)
+          const scheduled30 = activeDates.filter(d => isApplicable(h, d));
+          const scheduledAll = allDates.filter(d => isApplicable(h, d));
+
+          const pct = scheduled30.length > 0
+            ? Math.round(scheduled30.reduce((s, d) => s + getHabitPct(logs, h, d), 0) / scheduled30.length)
             : 0;
-          return { h, pct, scheduled: scheduled.length };
+
+          let activeStreak = 0;
+          for (let i = scheduledAll.length - 1; i >= 0; i--) {
+            const d = scheduledAll[i];
+            if (d === todayStr && getHabitDone(logs, h, d) === 0) continue;
+            if (getHabitDone(logs, h, d) > 0) activeStreak++;
+            else break;
+          }
+
+          let perfectStreak = 0;
+          for (let i = scheduledAll.length - 1; i >= 0; i--) {
+            const d = scheduledAll[i];
+            if (d === todayStr && !logs[d]?.[h.id]?.completed) continue;
+            if (logs[d]?.[h.id]?.completed) perfectStreak++;
+            else break;
+          }
+
+          return { h, pct, activeStreak, perfectStreak };
         });
         return (
           <div className="insight-section">
             <div className="insight-section-title">Habit breakdown (30-day avg)</div>
             <div className="task-stats">
-              {[...habitStats].sort((a, b) => b.pct - a.pct).map(({ h, pct, scheduled }) => (
+              {[...habitStats].sort((a, b) => b.pct - a.pct).map(({ h, pct, activeStreak, perfectStreak }) => (
                 <div key={h.id} className="task-stat-row">
                   <span className="task-stat-label">{h.emoji} {h.name}</span>
                   <div className="task-stat-bar-wrap">
@@ -272,6 +366,14 @@ function OverallView({ habits, logs }) {
                   <span className="task-stat-pct" style={{ color: pct > 40 ? h.color : 'var(--text-muted)' }}>
                     {pct}%
                   </span>
+                  <div className="habit-streak-badges">
+                    <span className="habit-streak-badge" title="Active streak (any progress)">
+                      ⚡{activeStreak}
+                    </span>
+                    <span className="habit-streak-badge" title="Perfect streak (all tasks done)">
+                      🔥{perfectStreak}
+                    </span>
+                  </div>
                 </div>
               ))}
             </div>
@@ -290,12 +392,15 @@ function OverallView({ habits, logs }) {
 }
 
 function HabitView({ habit, logs }) {
-  const { dates, todayStr } = getLast90Days();
-  const allDates = dates.filter(d => d <= todayStr);
-  // Only count days where this habit is scheduled
-  const activeDates = allDates.filter(d => isApplicable(habit, d));
+  const { dates, todayStr } = getLast30Days();
+  const activeDates30 = dates.filter(d => d <= todayStr).filter(d => isApplicable(habit, d));
 
-  // 30-day spark of applicable days
+  const { dates: allDatesRaw } = getAllDates(logs);
+  // All-time applicable days for streaks
+  const allApplicable = allDatesRaw.filter(d => d <= todayStr && isApplicable(habit, d));
+
+  // 30-day applicable days for charts/avgs
+  const activeDates = activeDates30;
   const sparkDates = activeDates.slice(-30);
   const spark = sparkDates.map(d => getHabitPct(logs, habit, d));
 
@@ -303,17 +408,34 @@ function HabitView({ habit, logs }) {
     ? Math.round(activeDates.reduce((s, d) => s + getHabitPct(logs, habit, d), 0) / activeDates.length)
     : 0;
 
-  // Current streak across applicable days only
+  // Progress streak — any item checked (all-time); today skipped if not started yet
   let streak = 0;
-  for (let i = activeDates.length - 1; i >= 0; i--) {
-    if (getHabitDone(logs, habit, activeDates[i]) > 0) streak++;
+  for (let i = allApplicable.length - 1; i >= 0; i--) {
+    const d = allApplicable[i];
+    if (d === todayStr && getHabitDone(logs, habit, d) === 0) continue;
+    if (getHabitDone(logs, habit, d) > 0) streak++;
     else break;
   }
 
   let bestStreak = 0, cur = 0;
-  activeDates.forEach(d => {
+  allApplicable.forEach(d => {
     if (getHabitDone(logs, habit, d) > 0) { cur++; if (cur > bestStreak) bestStreak = cur; }
     else cur = 0;
+  });
+
+  // Perfect streak — all items completed (all-time); today skipped if not done yet
+  let perfectStreak = 0;
+  for (let i = allApplicable.length - 1; i >= 0; i--) {
+    const d = allApplicable[i];
+    if (d === todayStr && !logs[d]?.[habit.id]?.completed) continue;
+    if (logs[d]?.[habit.id]?.completed) perfectStreak++;
+    else break;
+  }
+
+  let bestPerfectStreak = 0, curPerfect = 0;
+  allApplicable.forEach(d => {
+    if (logs[d]?.[habit.id]?.completed) { curPerfect++; if (curPerfect > bestPerfectStreak) bestPerfectStreak = curPerfect; }
+    else curPerfect = 0;
   });
 
   // Day of week avg % — only days the habit is scheduled
@@ -325,13 +447,20 @@ function HabitView({ habit, logs }) {
   });
   const dowAvg = dowBuckets.map(b => b.count > 0 ? Math.round(b.sum / b.count) : null);
 
-  // Per-task completion rate — over last 30 scheduled days only
+  // Per-task completion rate (30-day) + all-time streak
   const taskStats = habit.items.map(item => {
     const doneCount = sparkDates.filter(d => logs[d]?.[habit.id]?.items?.[item.id]).length;
-    return {
-      item,
-      pct: sparkDates.length > 0 ? Math.round((doneCount / sparkDates.length) * 100) : 0,
-    };
+    const pct = sparkDates.length > 0 ? Math.round((doneCount / sparkDates.length) * 100) : 0;
+
+    let taskStreak = 0;
+    for (let i = allApplicable.length - 1; i >= 0; i--) {
+      const d = allApplicable[i];
+      if (d === todayStr && !logs[d]?.[habit.id]?.items?.[item.id]) continue;
+      if (logs[d]?.[habit.id]?.items?.[item.id]) taskStreak++;
+      else break;
+    }
+
+    return { item, pct, taskStreak };
   });
 
   const adjective =
@@ -363,15 +492,29 @@ function HabitView({ habit, logs }) {
         </div>
       </div>
 
+      <div className="streak-section-label">Active streak — any progress</div>
       <div className="streak-pills">
         <div className="streak-pill">
           <div className="streak-pill-num" style={{ color: habit.color }}>{streak}</div>
-          <div className="streak-pill-label">current streak</div>
+          <div className="streak-pill-label">current</div>
         </div>
         <div className="streak-divider" />
         <div className="streak-pill">
           <div className="streak-pill-num" style={{ color: habit.color }}>{bestStreak}</div>
-          <div className="streak-pill-label">best streak</div>
+          <div className="streak-pill-label">best</div>
+        </div>
+      </div>
+
+      <div className="streak-section-label">Perfect streak — all tasks done</div>
+      <div className="streak-pills">
+        <div className="streak-pill">
+          <div className="streak-pill-num" style={{ color: habit.color }}>{perfectStreak}</div>
+          <div className="streak-pill-label">current</div>
+        </div>
+        <div className="streak-divider" />
+        <div className="streak-pill">
+          <div className="streak-pill-num" style={{ color: habit.color }}>{bestPerfectStreak}</div>
+          <div className="streak-pill-label">best</div>
         </div>
       </div>
 
@@ -386,16 +529,11 @@ function HabitView({ habit, logs }) {
         </div>
       </div>
 
-      <div className="insight-section">
-        <div className="insight-section-title">Avg completion by weekday</div>
-        <DowChart data={dowAvg} color={habit.color} />
-      </div>
-
       {taskStats.length > 0 && (
         <div className="insight-section">
           <div className="insight-section-title">Task breakdown (30-day avg)</div>
           <div className="task-stats">
-            {[...taskStats].sort((a, b) => b.pct - a.pct).map(({ item, pct }) => (
+            {[...taskStats].sort((a, b) => b.pct - a.pct).map(({ item, pct, taskStreak }) => (
               <div key={item.id} className="task-stat-row">
                 <span className="task-stat-label">{item.label}</span>
                 <div className="task-stat-bar-wrap">
@@ -404,6 +542,11 @@ function HabitView({ habit, logs }) {
                 <span className="task-stat-pct" style={{ color: pct > 40 ? habit.color : 'var(--text-muted)' }}>
                   {pct}%
                 </span>
+                <div className="habit-streak-badges">
+                  <span className="habit-streak-badge" title="Current streak (consecutive scheduled days done)">
+                    🔥{taskStreak}
+                  </span>
+                </div>
               </div>
             ))}
           </div>
