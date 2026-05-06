@@ -450,6 +450,15 @@
 .insight-hero-emoji { font-size: 32px; margin-bottom: 4px; }
 
 /* ── Streak pills ── */
+.streak-section-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+  margin-top: 16px;
+}
 .streak-pills {
   display: flex;
   align-items: center;
@@ -486,6 +495,8 @@
 .task-stat-bar-wrap { width: 80px; height: 6px; background: var(--surface2); border-radius: 4px; overflow: hidden; flex-shrink: 0; }
 .task-stat-bar-fill { height: 100%; border-radius: 4px; transition: width 0.4s ease; }
 .task-stat-pct { font-size: 13px; font-weight: 700; width: 34px; text-align: right; flex-shrink: 0; }
+.habit-streak-badges { display: flex; gap: 6px; flex-shrink: 0; }
+.habit-streak-badge { font-size: 12px; font-weight: 700; color: var(--text-muted); white-space: nowrap; }
 
 /* ── Habits page ── */
 .page-header { margin-bottom: 4px; }
